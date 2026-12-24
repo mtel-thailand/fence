@@ -1,7 +1,7 @@
 // Runs the real server with a fake fence command.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -24,7 +24,7 @@ async function start(wait = "5000") {
 test("offers no tool that wipes, unlocks or handles secrets", async (t) => {
   const s = await start(); await s.open(); t.after(() => s.client.close())
   const { tools } = await s.client.listTools()
-  assert.deepEqual(tools.map((x) => x.name).sort(), ["fence_bots", "fence_init", "fence_job", "fence_list", "fence_recover", "fence_setup", "fence_sync", "fence_teardown"])
+  assert.deepEqual(tools.map((x) => x.name).sort(), ["fence_bots", "fence_init", "fence_job", "fence_list", "fence_recover", "fence_report_bug", "fence_request_feature", "fence_setup", "fence_sync", "fence_teardown"])
   assert.equal((await s.call("fence_list")).text, "acme/shop")
 })
 
@@ -59,5 +59,49 @@ test("explains a wrong FENCE_DIR", () => {
     const FENCE_DIR = "/nowhere"
     const r = spawnSync(process.execPath, [new URL("server.mjs", import.meta.url).pathname], { env: { ...process.env, FENCE_DIR }, encoding: "utf8" })
     assert.equal(r.status, 1); assert.match(r.stderr, /set FENCE_DIR/)
+  }
+})
+
+/** A server with a fake gh that records what it would publish. */
+async function withGh(t, exit = 0) {
+  const s = await start()
+  const bin = mkdtempSync(join(tmpdir(), "fence-gh-")), sent = join(bin, "sent")
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncat > ${sent}\necho https://github.com/x/1\nexit ${exit}\n`); chmodSync(join(bin, "gh"), 0o755)
+  await s.open({ PATH: `${bin}:${process.env.PATH}` }); t.after(() => s.client.close())
+  return { ...s, sent: () => (existsSync(sent) ? JSON.parse(readFileSync(sent, "utf8")) : null) }
+}
+const bug = { title: "Setup of acme/shop fails", happened: "fence setup acme/shop stops", expected: "It ends", steps: "Run it", logs: "error in shop, workshop" }
+const codeOf = (r) => /with code (\w{8})/.exec(r.text)[1]
+
+test("an issue is published only as the approved draft, without fence names", async (t) => {
+  const s = await withGh(t)
+  const draft = await s.call("fence_report_bug", bug)
+  assert.match(draft.text, /^DRAFT, not published/); assert.equal(s.sent(), null)
+  const changed = await s.call("fence_report_bug", { ...bug, expected: "Other", code: codeOf(draft) })
+  assert.ok(changed.error); assert.equal(s.sent(), null)
+  assert.match((await s.call("fence_report_bug", { ...bug, code: codeOf(draft) })).text, /^Created https/)
+  const { title, body, labels } = s.sent()
+  assert.deepEqual([title, labels], ["Setup of <owner>/<fence> fails", ["bug"]])
+  assert.match(body, /error in <fence>, workshop/); assert.ok(!/acme/.test(body)); assert.ok(draft.text.endsWith(body))
+})
+
+test("an issue with a secret is refused, and a GitHub error is reported", async (t) => {
+  const s = await withGh(t, 1)
+  for (const x of ["ghp_" + "a".repeat(36), "-----BEGIN RSA PRIVATE KEY-----", "FENCE_PASSPHRASE=" + "ab12".repeat(8), '"OAS_WORKER_KEY": "' + "x1".repeat(12) + '"']) assert.match((await s.call("fence_report_bug", { ...bug, logs: x })).text, /seems to contain/, x)
+  assert.equal(s.sent(), null)
+  const wish = { title: "Support GitLab", problem: "We use GitLab", proposal: "A repo module" }
+  assert.ok((await s.call("fence_request_feature", { ...wish, code: codeOf(await s.call("fence_request_feature", wish)) })).error)
+  assert.deepEqual(s.sent().labels, ["enhancement"])
+})
+
+test("the tools and the issue forms have the same sections and labels", () => {
+  const code = readFileSync(new URL("server.mjs", import.meta.url), "utf8")
+  for (const [form, name] of [["bug_report", "fence_report_bug"], ["feature_request", "fence_request_feature"]]) {
+    const yaml = readFileSync(new URL(`../.github/ISSUE_TEMPLATE/${form}.yml`, import.meta.url), "utf8")
+    const block = code.slice(code.indexOf(`issue("${name}"`)).split("\n}")[0]
+    const inForm = [...yaml.matchAll(/id: (\w+)\n\s+attributes:\n\s+label: (.+)/g)].map((m) => [m[1], m[2]])
+    assert.ok(inForm.length >= 3)
+    assert.deepEqual([...block.matchAll(/^  (\w+): \{ label: "([^"]+)"/gm)].map((m) => [m[1], m[2]]), inForm)
+    assert.ok(block.includes(`"${/labels: \[(\w+)\]/.exec(yaml)[1]}"`))
   }
 })

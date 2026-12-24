@@ -1,0 +1,23 @@
+name: Feature request
+description: Something that fence should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**This issue is public.** Remove keys, passphrases, internal addresses and the names of private repos."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you?
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations: { required: true }
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other solutions, or how you work around it today.

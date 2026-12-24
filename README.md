@@ -133,6 +133,7 @@ Claude Desktop, Cursor and other clients that use `mcpServers`:
 | `fence_list`, `fence_job` | List the fences of this machine, or read the output of a long run |
 | `fence_setup`, `fence_sync`, `fence_teardown` | Return only the plan. They make the change when `confirm` repeats the fence name. |
 | `fence_init`, `fence_bots`, `fence_recover` | Run the commands with the same names |
+| `fence_report_bug`, `fence_request_feature` | Return a draft. They create a public issue in this repo when `code` repeats the code of that draft. |
 
 There is no tool for `--wipe`, `unlock` or `secret`. Run those in a terminal.
 A long run continues after the client disconnects.
@@ -170,6 +171,12 @@ An agent can run `git clone $FENCE_REPO_URL`. Its `access` decides if it can pus
 
 Put a module in `modules/<repo|tracker|worker>/<kind>/` with the same variables and outputs as the present one.
 A new agent kind also needs one `module` block and one entry in `local.agents`, in `main.tf`.
+
+## Report a bug or request a feature
+
+Use the [issue forms](https://github.com/mtel-thailand/fence/issues/new/choose), or ask your AI assistant to do it with the MCP tools.
+Issues are public. The tools replace the names of your fences and refuse text that looks like a key, but they cannot find everything.
+Read the draft before you approve it.
 
 ## Tests
 
