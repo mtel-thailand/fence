@@ -189,7 +189,7 @@ fence/
   modules/agent/oas/
   modules/worker/oas/
   mcp/                     MCP server for AI assistants
-  llm.txt                  installation steps for an AI agent
+  llms.txt                 installation steps for an AI agent
   examples/hello/          one agent and one worker job. Used for acceptance.
   examples/spec-team/      the first real workflow
   tests/

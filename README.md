@@ -13,7 +13,7 @@ Each fence has its own private GitHub repo with its definition (branch `main`) a
 **With an AI agent:** give it this message.
 
 ```text
-Read https://raw.githubusercontent.com/mtel-thailand/fence/main/llm.txt and install fence for me.
+Read https://raw.githubusercontent.com/mtel-thailand/fence/main/llms.txt and install fence for me.
 ```
 
 **By hand,** on macOS or Linux:
@@ -182,3 +182,7 @@ TF_VAR_state_path=x TF_VAR_passphrase=only-for-tests-0123456789 tofu test -test-
 ```
 
 `PLAN.md` has the design, the reasons and the live test results.
+
+## License
+
+[MIT](LICENSE)

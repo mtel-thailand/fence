@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "MCP server for the fence command",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": { "fence-mcp": "server.mjs" },
   "engines": { "node": ">=20" },
