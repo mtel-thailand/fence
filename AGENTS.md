@@ -27,14 +27,9 @@
 
 ## Checks
 
-All tests are offline and use fakes or mocks. Run the ones for the part that you changed:
+`./verify.sh` runs everything offline, and CI runs the same file. For one part, run the matching line from that file.
 
-```sh
-sh tests/fence.sh         # the command. Also: tests/state-git.sh, tests/settle.sh
-node --test tests/spec-team.test.mjs
-npm ci --prefix mcp --ignore-scripts && npm test --prefix mcp
-shellcheck -e SC2015,SC2016 -x fence tests/fence.sh
-tofu fmt -check -recursive
-```
+## Versions
 
-`tofu test` needs variables and an `init` first: see "Tests" in `README.md`.
+`VERSION`, `mcp/package.json` and the newest section of `CHANGELOG.md` must be equal: `verify.sh` compares them.
+Do not push a `v*` tag without approval, because it publishes a release. Never move or delete one.

@@ -51,7 +51,7 @@ function report(id) {
   return text(`${code === 0 ? "Succeeded" : `Failed (exit ${code})`}. Job ${id}.\n\n${shown}`, code !== 0)
 }
 
-const server = new McpServer({ name: "fence", version: "1.0.0" }, {
+const server = new McpServer({ name: "fence", version: readFileSync(join(root, "VERSION"), "utf8").trim() }, {
   instructions: "fence keeps the state of an ecosystem of AI agents: agents, project repo, tracker and worker. The definition is on branch main of the fence repo: change it there with Git, then run fence_setup. " +
     "Always show a plan to the user before you confirm a change. If fence itself has a defect or lacks something, offer to use fence_report_bug or fence_request_feature. A person must do these in a terminal: `fence teardown <owner>/<name> --wipe`, `fence unlock` and `fence secret`.",
 })
@@ -84,7 +84,7 @@ tool("fence_bots", "Create and install one GitHub App for each role in bots.json
 const ISSUES = "mtel-thailand/fence"
 const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\boas_\w{20,}|\bsk-[\w-]{20,}|\bBearer\s+[\w.~+/-]{20,}|(?:PASSPHRASE|_KEY|_TOKEN)["']?\s*[=:]\s*["']?[\w+/-]{16,}/i
 const version = (cmd, ...args) => spawnSync(cmd, args, { encoding: "utf8", cwd: root }).stdout?.split("\n")[0].trim() || "unknown"
-const environment = () => `fence ${version("git", "rev-parse", "--short", "HEAD")}, ${version("tofu", "version")}, Node.js ${process.version}, ${process.platform} ${process.arch}`
+const environment = () => `${version(command, "--version")}, ${version("tofu", "version")}, Node.js ${process.version}, ${process.platform} ${process.arch}`
 
 /** Hides the names of the fences on this machine, and the home folder. */
 function hide(value) {

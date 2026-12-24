@@ -180,15 +180,17 @@ Read the draft before you approve it.
 
 ## Tests
 
-```sh
-sh tests/fence.sh && sh tests/state-git.sh && sh tests/settle.sh
-node --test tests/spec-team.test.mjs
-npm ci --prefix mcp --ignore-scripts && npm test --prefix mcp
-TF_VAR_state_path=x TF_VAR_passphrase=only-for-tests-0123456789 tofu init -var-file=examples/hello/fence.tfvars
-TF_VAR_state_path=x TF_VAR_passphrase=only-for-tests-0123456789 tofu test -test-directory=tests -var-file=examples/hello/fence.tfvars
-```
+`./verify.sh` runs all checks. They are offline and need `shellcheck`, `tofu` and Node.js. GitHub runs the same file on each push.
 
 `PLAN.md` has the design, the reasons and the live test results.
+
+## Versions
+
+`fence --version` shows the version and the commit. [CHANGELOG.md](CHANGELOG.md) lists the changes.
+To stay on one release, run `git -C ~/fence checkout v1.0.0`.
+
+To make a release: change `VERSION`, `mcp/package.json` and `CHANGELOG.md` together, merge, then push the tag `v<version>`.
+GitHub runs the checks and creates the release. Never move or delete a release tag.
 
 ## License
 
