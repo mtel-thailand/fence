@@ -1,0 +1,7 @@
+{
+  "worker": { "contents": "write", "issues": "write", "pull_requests": "write", "actions": "write", "checks": "read", "workflows": "write" },
+  "po": { "issues": "write" },
+  "designer": { "issues": "write" },
+  "developer": { "issues": "write", "pull_requests": "write", "contents": "read" },
+  "reviewer": { "issues": "write", "pull_requests": "write" }
+}

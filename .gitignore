@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate*
+*.tfplan
+.DS_Store
+node_modules/
+# Copies of state passphrases. Never commit them.
+.secrets/

@@ -1,0 +1,220 @@
+#!/bin/sh
+# Keeps the state of an agent ecosystem. See README.md.
+set -u
+root=$(cd "$(dirname "$(realpath "$0")")" && pwd) # works through a symbolic link too
+. "$root/state/git.sh"
+
+usage() {
+  cat >&2 <<'U'
+Usage:
+  fence init     <owner>/<name> --from <folder>   create the fence repo from an example
+  fence setup    <owner>/<name> [--dry-run]       create or repair the fence
+  fence sync     <owner>/<name> [--dry-run]       show changes made outside fence and record them
+  fence teardown <owner>/<name> [--dry-run]       delete agents and worker, archive the project repo
+  fence teardown <owner>/<name> --wipe            also delete the project repo and the fence repo
+  fence secret   <owner>/<name> <NAME>            store a secret in the state, from standard input (empty: remove)
+  fence bots     <owner>/<name>                   create and install one GitHub App for each role in bots.json
+  fence recover  <owner>/<name>                   push state that an earlier run could not push
+  fence unlock   <owner>/<name>                   remove the lock of a run that no longer exists
+U
+  exit 2
+}
+die() { echo "fence: $*" >&2; exit 1; }
+say() { echo "== $*"; }
+confirm() { printf '%s ' "$1"; read -r answer || answer=; [ "$answer" = "$2" ]; }
+
+[ $# -ge 2 ] || usage
+cmd=$1 target=$2; shift 2
+case $target in */*/* | .* | /* | *[!A-Za-z0-9._/-]*) usage;; ?*/?*) ;; *) usage;; esac
+dry='' wipe='' from='' json='' name=''
+if [ "$cmd" = secret ] && [ "${1:-}" != --json ]; then
+  case ${1:-} in '' | *[!A-Z0-9_]*) usage;; esac
+  name=$1; shift
+fi
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) dry=1;;
+    --wipe) wipe=1;;
+    --json) [ "$cmd" = secret ] || usage; json=1;;
+    --from) [ $# -ge 2 ] || usage; from=$2; shift;;
+    *) usage;;
+  esac
+  shift
+done
+[ -z "$wipe" ] || [ "$cmd" = teardown ] || usage
+
+# The passphrase opens the state, so it is the only secret outside it.
+passphrase() {
+  value=${FENCE_PASSPHRASE:-}
+  [ -n "$value" ] || [ -n "${FENCE_NO_KEYCHAIN:-}" ] || value=$(security find-generic-password -s "fence:$target" -a FENCE_PASSPHRASE -w 2>/dev/null)
+  [ -n "$value" ] || die "the state passphrase is missing. Set FENCE_PASSPHRASE, or store it in the keychain: security add-generic-password -U -s 'fence:$target' -a FENCE_PASSPHRASE -w"
+}
+
+tf() { sub=$1; shift; tofu -chdir="$root" "$sub" "$@"; }
+
+prepare() { # definition, secrets and providers
+  state_definition "$STATE_DIR/definition" || exit 1
+  def="$STATE_DIR/definition"
+  [ -f "$def/fence.tfvars" ] || die "the fence repo has no fence.tfvars"
+  export TF_DATA_DIR="$STATE_DIR/tofu" TF_VAR_dir="$def" TF_VAR_state_path="$STATE_FILE" TF_IN_AUTOMATION=1
+  passphrase; export TF_VAR_passphrase="$value"
+  tf init -input=false -no-color -lockfile=readonly -var-file="$def/fence.tfvars" >"$STATE_DIR/init.log" 2>&1 || { cat "$STATE_DIR/init.log" >&2; exit 1; }
+  TF_VAR_secrets=$(tf output -json secrets 2>/dev/null) || TF_VAR_secrets='{}' # a new fence has no outputs
+  export TF_VAR_secrets
+  OAS_OPERATOR_KEY=$(printf '%s' "$TF_VAR_secrets" | jq -r '.OAS_OPERATOR_KEY // ""'); export OAS_OPERATOR_KEY
+  [ -n "${OAS_URL:-}" ] || OAS_URL=$(printf '%s' "$TF_VAR_secrets" | jq -r '.OAS_URL // ""')
+  OAS_URL=${OAS_URL%/}; export OAS_URL TF_VAR_oas_url="$OAS_URL"
+}
+
+finish() { # $1: result of the run. Pushes the state even after a failure, because part of the change may exist.
+  state_push || die "the lock stays. When the repo is reachable, run: fence recover $target"
+  state_unlock || die "state is pushed, but the lock could not be removed. Run: fence unlock $target"
+  [ "$1" -eq 0 ] || die "$cmd failed. The state is saved. Correct the problem and run it again."
+}
+
+settle() {
+  ids=$(tf output -json oas_ids | jq -r '.[]') || return 1
+  [ -n "$ids" ] || return 0
+  say "wait for OAS"
+  # shellcheck disable=SC2086
+  sh "$root/modules/oas/settle.sh" $ids
+}
+
+run() {
+  if state_dirty; then die "an earlier run could not push its state. Run: fence recover $target"; fi
+  if [ -n "$dry" ]; then
+    # A private copy: a dry run must not disturb a real run on this machine.
+    FENCE_HOME=$(mktemp -d); trap 'rm -rf "$FENCE_HOME"' EXIT
+    state_open "$target" && state_pull || exit 1
+    prepare
+    set -- -input=false -lock=false -var-file="$def/fence.tfvars" "$@"
+    case $cmd$wipe in
+      setup) tf plan "$@";;
+      sync) tf plan -refresh-only "$@";;
+      teardown) tf plan -var active=false -var archived=true "$@";;
+      teardown1) tf plan -destroy -exclude=terraform_data.secrets "$@";;
+    esac
+    exit
+  fi
+  state_lock || exit 1
+  trap : INT # OpenTofu stops by itself. The state must still be pushed.
+  trap state_unlock EXIT # until the first change, a failure only has to free the lock
+  state_pull || exit 1
+  prepare
+  [ "$cmd$wipe" != teardown1 ] || confirm_wipe
+  trap - EXIT
+  vars="-var-file=$def/fence.tfvars"
+  case $cmd$wipe in
+    setup)
+      tf apply "$vars"; result=$?
+      [ $result -ne 0 ] || settle || result=1
+      # OAS returns to the old configuration when an update fails, and then reports ready.
+      if [ $result -eq 0 ]; then
+        say "check"; tf plan -input=false -detailed-exitcode "$vars" >"$STATE_DIR/check.log" 2>&1 || { cat "$STATE_DIR/check.log" >&2; result=1; }
+      fi;;
+    sync) tf apply -refresh-only "$vars"; result=$?;;
+    teardown) tf apply -var active=false -var archived=true "$vars"; result=$?;;
+    teardown1) wipe; return;;
+  esac
+  finish "$result"
+  say "$cmd is complete"
+}
+
+# Stores secrets in the state: one value, or with --json an object of names and values, from standard input.
+store() {
+  if [ -n "$json" ]; then new=$(jq -ce 'if type == "object" and all(.[]; type == "string") then . else error("not an object of strings") end') || die "the input must be a JSON object of strings"
+  else
+    [ -t 0 ] && { printf 'Value of %s (not shown): ' "$name" >&2; stty -echo; trap 'stty echo' EXIT; }
+    IFS= read -r value || [ -n "$value" ] || die "no value"
+    [ -t 0 ] && { stty echo; trap - EXIT; echo >&2; }
+    new=$(V=$value jq -cn --arg k "$name" '{($k): env.V}')
+  fi
+  if state_dirty; then die "an earlier run could not push its state. Run: fence recover $target"; fi
+  state_lock || exit 1
+  trap state_unlock EXIT
+  state_pull || exit 1
+  prepare
+  TF_VAR_secrets=$(printf '%s\n%s' "$TF_VAR_secrets" "$new" | jq -cs '.[0] + .[1] | with_entries(select(.value != ""))') || exit 1
+  trap - EXIT
+  tf apply -input=false -auto-approve -target=terraform_data.secrets -var-file="$def/fence.tfvars" >"$STATE_DIR/secret.log" 2>&1; result=$?
+  [ $result -eq 0 ] || cat "$STATE_DIR/secret.log" >&2
+  finish $result
+  say "the state has: $(printf '%s' "$TF_VAR_secrets" | jq -r 'keys | join(", ")')"
+}
+
+# Runs the browser tool for the GitHub Apps in bots.json of the definition. $1: create or delete.
+bots_job() {
+  command -v browser-harness >/dev/null || die "browser-harness is missing. See https://github.com/browser-use/browser-harness"
+  repo=$(echo 'jsonencode(var.repo)' | tf console -var-file="$def/fence.tfvars" | jq -r . ) || die "cannot read the repo of the definition"
+  FENCE_JOB=$(jq -cn --arg action "$1" --arg target "$target" --arg fence "$root/fence" --argjson repo "$repo" --slurpfile roles "$def/bots.json" '
+    (env.TF_VAR_secrets | fromjson) as $s | { action: $action, target: $target, fence: $fence, owner: $repo.owner, repo: $repo.name, roles: $roles[0],
+      apps: ($roles[0] | with_entries(.value = ($s["GITHUB_APP_" + (.key | ascii_upcase | gsub("-"; "_"))] // "null" | fromjson)) ) }') || die "cannot read bots.json"
+  export FENCE_JOB
+  browser-harness <"$root/modules/repo/github/bots.py"
+}
+
+# Gives each role its own GitHub App. The project repo must exist before an App can be installed on it.
+bots() {
+  if state_dirty; then die "an earlier run could not push its state. Run: fence recover $target"; fi
+  state_lock || exit 1
+  trap state_unlock EXIT
+  state_pull || exit 1
+  prepare
+  [ -f "$def/bots.json" ] || die "the fence repo has no bots.json"
+  trap - EXIT
+  tf apply -input=false -auto-approve -target=module.repo.github_repository.this -var-file="$def/fence.tfvars" >"$STATE_DIR/bots.log" 2>&1; result=$?
+  [ $result -eq 0 ] || cat "$STATE_DIR/bots.log" >&2
+  finish $result # before the browser starts, because each new key is stored with its own lock
+  bots_job create || die "not all Apps are ready. Run it again to continue."
+  say "the Apps are ready. Run: fence setup $target"
+}
+
+confirm_wipe() {
+  name=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$def/fence.tfvars")
+  echo "This deletes all agents, their GitHub Apps, the project repo with its issues, and the fence repo $target."
+  if ! confirm "Enter the fence name ($name) to continue:" "$name"; then die "nothing was deleted"; fi
+  # First, because it needs a browser. If that fails, everything else still exists, and the state still has the App keys.
+  if [ -f "$def/bots.json" ]; then bots_job delete || die "not all Apps are deleted. Run the wipe again to continue."; fi
+}
+
+wipe() {
+  # GitHub refuses most changes to an archived repo, so make it writable first.
+  # The secrets stay until the end, because a failed wipe needs them for the next try.
+  tf apply -input=false -auto-approve -var active=false "$vars" && tf destroy -input=false -auto-approve -exclude=terraform_data.secrets -var active=false "$vars"
+  result=$?
+  left=$(tf state list | grep -vx terraform_data.secrets)
+  if [ $result -ne 0 ] || [ -n "$left" ]; then echo "Still in the state: $left" >&2; finish 1; fi
+  finish 0
+  gh repo delete "$target" --yes || die "everything else is deleted. Delete the fence repo $target by hand."
+  rm -rf "$STATE_DIR"
+  say "wipe is complete. OAS keeps the images oas-agent-<id> in its registry."
+}
+
+init() {
+  [ -f "$from/fence.tfvars" ] || die "--from must name a folder with a fence.tfvars, for example examples/hello"
+  command -v security >/dev/null || [ -n "${FENCE_PASSPHRASE:-}" ] || die "set FENCE_PASSPHRASE"
+  gh repo create "$target" --private --description "Definition and encrypted state of a fence" || exit 1
+  src=$(mktemp -d); trap 'rm -rf "$src"' EXIT
+  cp -R "$from/." "$src" && git -C "$src" init -q -b main && git -C "$src" add -A &&
+    git -C "$src" commit -qm "feat: start the fence from $(basename "$from")" && git -C "$src" push -q "$STATE_REMOTE" main ||
+    die "the repo exists, but the first push failed"
+  if [ -z "${FENCE_PASSPHRASE:-}" ]; then
+    security add-generic-password -s "fence:$target" -a FENCE_PASSPHRASE -w "$(openssl rand -hex 32)" || die "cannot store the passphrase"
+    echo "The state passphrase is in the keychain. Store a second copy. Without it, the state cannot be read:"
+    echo "  security find-generic-password -s 'fence:$target' -a FENCE_PASSPHRASE -w"
+  fi
+}
+
+state_open "$target" || exit 1
+case $cmd in
+  init) init;;
+  secret) store;;
+  bots) bots;;
+  setup | sync | teardown) run;;
+  recover) state_push && state_unlock;;
+  unlock)
+    echo "Current holder: $(state_holder)"
+    confirm "Enter yes if that run no longer exists:" yes || die "the lock stays"
+    state_break;;
+  *) usage;;
+esac

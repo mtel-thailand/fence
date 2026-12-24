@@ -1,0 +1,11 @@
+{
+  "name": "fence-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for the fence command",
+  "private": true,
+  "type": "module",
+  "bin": { "fence-mcp": "server.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "@modelcontextprotocol/sdk": "1.32.3", "zod": "4.6.7" }
+}

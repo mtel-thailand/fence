@@ -1,0 +1,2 @@
+# OAS buffers the output of services, so the log goes to a file.
+node /opt/worker/main.mjs >> /var/lib/oas/worker.log 2>&1

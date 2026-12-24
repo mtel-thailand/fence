@@ -1,0 +1,10 @@
+{
+  "specs": { "path": "specs", "agent": "po", "maxTickets": 10 },
+  "rounds": 5,
+  "turns": 4,
+  "stages": [
+    { "column": "Design", "agent": "designer", "done": "Development", "skipUnless": "design" },
+    { "column": "Development", "agent": "developer", "done": "Review" },
+    { "column": "Review", "agent": "reviewer", "done": "Merge", "changes": "Development", "approves": true }
+  ]
+}

@@ -1,0 +1,82 @@
+# fence: installation by an AI agent
+
+> fence sets up, syncs and tears down an ecosystem of AI agents: the agents, their project repo, the tracker and a worker.
+> It is a shell command that uses OpenTofu, plus an optional local MCP server. It runs on macOS and Linux.
+
+Follow the steps in order. Run each check. If a check fails, correct that step before you continue.
+This file covers the installation only. The full documentation is README.md in the same repo.
+
+## Rules
+
+- Ask the user before you install a program, change a shell profile, or change the config of an MCP client.
+- Never ask the user to paste a secret into the chat. Secrets are the OAS keys, FENCE_PASSPHRASE and GitHub tokens.
+  Give the user the command, and let them run it in their own terminal.
+- Do not run `fence init`, `fence setup`, `fence bots` or `fence teardown` as part of the installation. They create or delete real resources.
+- Do not overwrite an existing folder or an existing MCP entry with the name `fence`. Show it to the user and ask.
+
+## Step 1: check the requirements
+
+    for p in git gh jq curl node npm tofu; do command -v "$p" >/dev/null && echo "ok $p" || echo "MISSING $p"; done
+    node --version; tofu version
+
+Needed: Node.js 20 or later, OpenTofu 1.10 or later. Terraform is not a replacement.
+Install what is missing, after the user agrees:
+- macOS with Homebrew: `brew install opentofu gh node git jq`
+- Linux: use the package manager, and https://opentofu.org/docs/intro/install/ for OpenTofu.
+
+Check: the first command prints no line with MISSING.
+
+## Step 2: get fence
+
+Use ~/fence, unless the user names another folder. Use that folder in all later steps.
+
+    git clone https://github.com/mtel-thailand/fence "$HOME/fence"
+
+If the folder is already a checkout of this repo, run `git -C "$HOME/fence" pull --ff-only` instead.
+
+## Step 3: put the command on the PATH
+
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$HOME/fence/fence" "$HOME/.local/bin/fence"
+
+If `$HOME/.local/bin` is not in PATH, ask the user to let you add it to their shell profile.
+
+Check: `fence` without arguments prints a text that starts with `Usage:`. Its exit code is not 0. That is correct.
+
+## Step 4: check the GitHub login
+
+    gh auth status
+
+If nobody is signed in, ask the user to run `gh auth login` and `gh auth setup-git` in their terminal.
+The account must own the GitHub organization of the project. Do not change the active account yourself.
+
+## Step 5: install the MCP server (optional, ask the user)
+
+    npm ci --prefix "$HOME/fence/mcp" --ignore-scripts
+    npm test --prefix "$HOME/fence/mcp"
+
+Check: the tests report `fail 0`. They use a fake command and change nothing.
+
+Register it in the client of the user. Replace /ABSOLUTE/PATH with the real path, because many clients do not expand `~`.
+
+- OpenCode: `opencode mcp add fence --global -- node /ABSOLUTE/PATH/fence/mcp/server.mjs`
+- Claude Code: `claude mcp add fence --scope user -- node /ABSOLUTE/PATH/fence/mcp/server.mjs`
+- Clients with `mcpServers` in a JSON file: add `"fence": { "command": "node", "args": ["/ABSOLUTE/PATH/fence/mcp/server.mjs"] }`
+
+Check: `opencode mcp list` or `claude mcp list` shows `fence` as connected. Just after a config change, wait 15 seconds and run it again.
+
+Then tell the user to make the client ask before it runs the fence tools. For OpenCode, offer to add the rules from the section
+"Use it from an AI assistant (MCP)" in README.md. The `confirm` value of the tools is not an approval by a person.
+
+## Step 6: report to the user
+
+Tell the user what you installed, which files you changed, and what is still missing. Then give these next steps:
+
+1. They need an OAS organization, its address and two keys. OAS is not public. Only their OAS administrator can give access.
+2. "Set up your first fence" in README.md has the commands. The user runs `fence secret` alone, in a terminal.
+3. They must keep a second copy of the state passphrase. Without it, the state of a fence cannot be read.
+
+## Uninstall
+
+Remove the `fence` entry from the MCP client, then delete `$HOME/.local/bin/fence` and `$HOME/fence`.
+Ask before you delete `$HOME/.local/state/fence`: after a failed push it can hold the only copy of a state.
