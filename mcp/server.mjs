@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // MCP server for the fence command, over standard input and output.
 // Reserved for people, so there is no tool for it: wipe, unlock, and the values of secrets.
-import { spawn } from "node:child_process"
-import { randomBytes } from "node:crypto"
+import { spawn, spawnSync } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -53,16 +53,14 @@ function report(id) {
 
 const server = new McpServer({ name: "fence", version: "1.0.0" }, {
   instructions: "fence keeps the state of an ecosystem of AI agents: agents, project repo, tracker and worker. The definition is on branch main of the fence repo: change it there with Git, then run fence_setup. " +
-    "Always show a plan to the user before you confirm a change. A person must do these in a terminal: `fence teardown <owner>/<name> --wipe`, `fence unlock` and `fence secret`.",
+    "Always show a plan to the user before you confirm a change. If fence itself has a defect or lacks something, offer to use fence_report_bug or fence_request_feature. A person must do these in a terminal: `fence teardown <owner>/<name> --wipe`, `fence unlock` and `fence secret`.",
 })
 const tool = (name, description, inputSchema, annotations, handler) => server.registerTool(name, { description, inputSchema, annotations: { openWorldHint: true, ...annotations } }, handler)
 const READ = { readOnlyHint: true }
 
-tool("fence_list", "List the fences that this machine has used.", {}, READ, () => {
-  const names = !existsSync(home) ? [] : readdirSync(home, { withFileTypes: true }).filter((o) => o.isDirectory() && !o.name.startsWith("."))
-    .flatMap((o) => readdirSync(join(home, o.name), { withFileTypes: true }).filter((n) => n.isDirectory()).map((n) => `${o.name}/${n.name}`))
-  return text(names.join("\n") || "none")
-})
+const fences = () => (!existsSync(home) ? [] : readdirSync(home, { withFileTypes: true }).filter((o) => o.isDirectory() && !o.name.startsWith("."))
+    .flatMap((o) => readdirSync(join(home, o.name), { withFileTypes: true }).filter((n) => n.isDirectory()).map((n) => `${o.name}/${n.name}`)))
+tool("fence_list", "List the fences that this machine has used.", {}, READ, () => text(fences().join("\n") || "none"))
 tool("fence_job", "Read the output of a job that was still running.", { id: z.string().regex(/^[a-z]+-[0-9a-f]{8}$/) }, READ, ({ id }) => report(id))
 
 /** A command with a plan. Without the right confirmation it is a dry run. */
@@ -81,5 +79,53 @@ tool("fence_init", "Create a new private fence repo from an example. Creates no 
 tool("fence_bots", "Create and install one GitHub App for each role in bots.json. Uses the Chrome of the user, who must be signed in to GitHub as an owner of the organization. Ask the user first.",
   { fence: target, confirm: z.string().describe("Repeat the value of `fence`.") }, { destructiveHint: false, idempotentHint: true },
   ({ fence, confirm }) => (confirm === fence ? run(["bots", fence]) : text(`Nothing changed: \`confirm\` must be exactly ${fence}.`, true)))
+
+// --- issues: the sections are the same as in .github/ISSUE_TEMPLATE. A test compares them.
+const ISSUES = "mtel-thailand/fence"
+const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\boas_\w{20,}|\bsk-[\w-]{20,}|\bBearer\s+[\w.~+/-]{20,}|(?:PASSPHRASE|_KEY|_TOKEN)["']?\s*[=:]\s*["']?[\w+/-]{16,}/i
+const version = (cmd, ...args) => spawnSync(cmd, args, { encoding: "utf8", cwd: root }).stdout?.split("\n")[0].trim() || "unknown"
+const environment = () => `fence ${version("git", "rev-parse", "--short", "HEAD")}, ${version("tofu", "version")}, Node.js ${process.version}, ${process.platform} ${process.arch}`
+
+/** Hides the names of the fences on this machine, and the home folder. */
+function hide(value) {
+  for (const name of fences().sort((a, b) => b.length - a.length)) {
+    const short = name.split("/")[1]
+    value = value.replaceAll(name, "<owner>/<fence>")
+    if (short !== "fence") value = value.replace(new RegExp(`(?<![\\w-])${short.replaceAll(".", "\\.")}(?![\\w-])`, "g"), "<fence>") // whole names only
+  }
+  return value.replaceAll(homedir(), "~")
+}
+
+function issue(name, label, description, sections, extra = () => ({})) {
+  const fields = Object.fromEntries(Object.entries(sections).map(([id, s]) => [id, (s.optional ? z.string().optional() : z.string().trim().min(1)).describe(s.hint ?? s.label)]))
+  tool(name, `${description} The issue is PUBLIC, in ${ISSUES}. Without \`code\`, this returns only the draft. Leave out secrets, internal addresses, and names of private repos and people.`, {
+    title: z.string().trim().min(5).max(120).describe("One specific line"), ...fields,
+    code: z.string().optional().describe("The code of the draft. Show the full draft to the user, and send the code only after they approve it."),
+  }, { destructiveHint: false }, ({ title, code, ...input }) => {
+    const values = { ...input, ...extra() }
+    const subject = hide(title)
+    const body = Object.entries(sections).filter(([id]) => values[id]?.trim())
+      .map(([id, s]) => `### ${s.label}\n\n${s.code ? `~~~text\n${hide(values[id]).trim()}\n~~~` : hide(values[id]).trim()}`).join("\n\n")
+    if (SECRET.test(`${title}\n${body}`)) return text("No issue was created: the text seems to contain a key, token or passphrase. Remove it and try again.", true)
+    const expected = createHash("sha256").update(JSON.stringify([label, subject, body])).digest("hex").slice(0, 8)
+    if (code !== expected) return text(`${code ? "No issue was created: the text changed after that draft. Show this one to the user.\n\n" : ""}DRAFT, not published. It will be public in ${ISSUES}. To create it after the user approves, repeat the call with code ${expected}.\n\nTitle: ${subject}\nLabel: ${label}\n\n${body}`, !!code)
+    // REST, because GitHub then ignores the label of a user who may not set labels.
+    const res = spawnSync("gh", ["api", `repos/${ISSUES}/issues`, "--method", "POST", "--input", "-", "--jq", ".html_url"], { input: JSON.stringify({ title: subject, body, labels: [label] }), encoding: "utf8", timeout: 60_000 })
+    if (res.status !== 0) return text(`GitHub did not confirm the issue. Check https://github.com/${ISSUES}/issues before you try again.\n${res.error?.message ?? res.stderr}`, true)
+    return text(`Created ${res.stdout.trim()}`)
+  })
+}
+issue("fence_report_bug", "bug", "Report a bug in fence itself. Not for problems in the user's own project.", {
+  happened: { label: "What happened", hint: "What happened, with the command and the error message" },
+  expected: { label: "What you expected" },
+  steps: { label: "Steps to reproduce" },
+  logs: { label: "Relevant output", hint: "Only the lines that matter, never a full plan", optional: true, code: true },
+  environment: { label: "Environment", hint: "Leave this out: the server fills it in", optional: true },
+}, () => ({ environment: environment() }))
+issue("fence_request_feature", "enhancement", "Request a feature of fence itself.", {
+  problem: { label: "Problem", hint: "What the user tries to do, and what stops them" },
+  proposal: { label: "Proposed solution" },
+  alternatives: { label: "Alternatives", hint: "Other solutions, or the present workaround", optional: true },
+})
 
 await server.connect(new StdioServerTransport())
