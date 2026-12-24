@@ -41,7 +41,7 @@ If the folder is already a checkout of this repo, run `git -C "$HOME/fence" pull
 
 If `$HOME/.local/bin` is not in PATH, ask the user to let you add it to their shell profile.
 
-Check: `fence` without arguments prints a text that starts with `Usage:`. Its exit code is not 0. That is correct.
+Check: `fence --version` prints a version, for example `fence 1.0.0 (69c1a7b)`.
 
 ## Step 4: check the GitHub login
 

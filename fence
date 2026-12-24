@@ -16,6 +16,7 @@ Usage:
   fence bots     <owner>/<name>                   create and install one GitHub App for each role in bots.json
   fence recover  <owner>/<name>                   push state that an earlier run could not push
   fence unlock   <owner>/<name>                   remove the lock of a run that no longer exists
+  fence --version                                 show the version and the commit
 U
   exit 2
 }
@@ -23,6 +24,10 @@ die() { echo "fence: $*" >&2; exit 1; }
 say() { echo "== $*"; }
 confirm() { printf '%s ' "$1"; read -r answer || answer=; [ "$answer" = "$2" ]; }
 
+if [ "${1:-}" = --version ]; then
+  commit=$(git -C "$root" describe --always --dirty --exclude '*' 2>/dev/null) || commit='no Git checkout'
+  echo "fence $(cat "$root/VERSION") ($commit)"; exit
+fi
 [ $# -ge 2 ] || usage
 cmd=$1 target=$2; shift 2
 case $target in */*/* | .* | /* | *[!A-Za-z0-9._/-]*) usage;; ?*/?*) ;; *) usage;; esac

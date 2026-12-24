@@ -90,6 +90,7 @@ fence setup ../x; ok "$?" 2 "usage: the fence must be owner/name"
 
 ln -s "$root/fence" "$tmp/link"
 "$tmp/link" >"$tmp/out" 2>&1; ok "$(head -1 "$tmp/out")" "Usage:" "runs through a symbolic link"
+case $("$tmp/link" --version) in "fence $(cat "$root/VERSION") ("*) ok 1 1 "shows its version";; *) ok wrong "" "shows its version";; esac
 
 new bots
 printf '#!/bin/sh\ncat >/dev/null; echo "browser $(printf %%s "$FENCE_JOB" | jq -c "[.action,.owner,.repo,(.roles|keys),.apps]")" >> "$LOG"; exit "${BROWSER:-0}"\n' > "$tmp/bin/browser-harness"; chmod +x "$tmp/bin/browser-harness"
